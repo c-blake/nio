@@ -520,16 +520,16 @@ proc close*(tsr: var IOTensor) = mf.close(tsr.m)
 type #*** INDIRECTION SUBSYSTEM FOR FIXED OR VARIABLE-LENGTH STRING DATA
   Ix* = uint32                  ## max file size for repos is 4 GiB/GiEntry
   RepoKind* = enum rkFixWid,    ## Fixed Width buffers w/key truncation/0-pad
-                   rkDelim,     ## A popular format: Disallowed Delimiter Char
-                   rkLenPfx     ## An 8-bit clean format: Length-prefixed
+                   rkLenPfx,    ## An 8-bit clean format: Length-prefixed
+                   rkTerm       ## Popular: Disallowed Terminator Byte(\0 \n ..)
   RepoMode* = enum rmFast,      ## Provide ptr->string only; not string->ptr
                    rmIndex,     ## Non-updating bi-directional ptr<->string
                    rmUpdate     ## Updating bi-directional ptr<->string
   Repo* = ref object            ## Mostly opaque string Repository type
     case kind: RepoKind
     of rkFixWid: fmt : IORow
-    of rkDelim : dlm : char
     of rkLenPfx: lenK: IOKind
+    of rkTerm  : dlm : char
     path: string
     m:    mf.MemFile
     na:   string                # *output* N/A; input is always ""
@@ -548,9 +548,6 @@ iterator keysAtOpen*(r: Repo): (string, Ix) =
     for i in countup(0, r.m.size - 1, k.len):
       copyMem k[0].addr, cast[pointer](cast[int](r.m.mem) +% i), k.len
       yield (k[0..^1], Ix(i div r.fmt.bytes)) #COPY
-  of rkDelim:
-    for ms in mf.memSlices(r.m, r.dlm):
-      yield (mf.`$`(ms), Ix(cast[int](ms.data) -% cast[int](r.m.mem)))
   of rkLenPfx:
     var k: string
     var off: uint64; var len: int64
@@ -563,10 +560,13 @@ iterator keysAtOpen*(r: Repo): (string, Ix) =
       copyMem k[0].addr, cast[pointer](cast[uint64](r.m.mem) + off), len.Natural
       off += len.uint64
       yield (k[0..^1], off0)    #COPY
+  of rkTerm:  #NOTE: `memSlices` accepts but does not require final terminator
+    for ms in mf.memSlices(r.m, r.dlm):
+      yield (mf.`$`(ms), Ix(cast[int](ms.data) -% cast[int](r.m.mem)))
 
 var openRepos*: Table[string, Repo]
 proc rOpen*(path: string, mode=rmFast, kout=IxIk, na=""): Repo =
-  ## REPOs can be byte-delimited *.Dn* | length-prefixed *.Li* with byte-offset
+  ## REPOs can be byte-delimited *.T0* | length-prefixed *.Li* with byte-offset
   ## pointer values or fixed width like *.N16c* with row index vals.  There are
   ## 3 open modes: mmap & go read-only, tab-building indexing, and full updates.
   if path.len == 0: return
@@ -590,14 +590,14 @@ proc rOpen*(path: string, mode=rmFast, kout=IxIk, na=""): Repo =
   let m = if openMode==fmWrite: mf.MemFile(mem: nil,size: 0) else:
     try: mf.open(path) except Ce: mf.MemFile(mem: nil, size: 0)
   let (_, _, ext) = splitPathName(path, shortestExt=true)
-  if ext.len == 0 or ext == ".Dn":
-    result = Repo(kind:rkDelim, dlm: '\n', m: m, na: na, mode: mode, kout: kout)
-  elif ext.startsWith(".D"):
+  if ext.len == 0 or ext == ".Tn":      # Special: no-ext @all => newLine term
+    result = Repo(kind:rkTerm, dlm: '\n', m: m, na: na, mode: mode, kout: kout)
+  elif ext.startsWith(".T"):
     try:
       let dlm = ext[2..^1]
-      result = Repo(kind:rkDelim, m: m, na: na, mode: mode, kout: kout,
+      result = Repo(kind:rkTerm, m: m, na: na, mode: mode, kout: kout,
                     dlm: (if dlm == "n": '\n' else: char(parseInt(dlm))))
-    except Ce: Value !! &"{path}: expecting .Dn or .D<INT>"
+    except Ce: Value !! &"{path}: expecting .Tn or .T<INT>"
   elif ext.startsWith(".L") and ext.len == 3:
     result = Repo(kind:rkLenPfx, lenK: kindOf(ext[2]), m: m, na: na,
                   mode: mode, kout: kout)
@@ -625,7 +625,7 @@ proc `[]`*(at: Repo, i: Ix): string =
   of rkFixWid:                  # Here `i` is row/record number
     n = at.fmt.bytes.Ix
     p = cast[pointer](cast[uint](at.m.mem) + i * n)
-  of rkDelim:                   # Here `i` is a byte offset to start of row
+  of rkTerm:                    # Here `i` is a byte offset to start of row
     p = cast[pointer](cast[uint](at.m.mem) + i)
     let e = c_memchr(p, at.dlm.cint, csize_t(at.m.size.Ix - i))
     if e == nil: Value !! &"no terminating delimiter for {i.int}"
@@ -672,7 +672,6 @@ proc index*(r: var Repo, ixOut: pointer, k: string, lno: int) =
     if r.mode == rmIndex: retNA         # missing && !up -> NA index
     case r.kind                         # update in-memory Table & repo
     of rkFixWid: i = r.tab.len.Ix; r.tab[k] = i; r.f.urite k; r.off = i + 1
-    of rkDelim : i = r.off; r.tab[k]=i; r.f.urite k, r.dlm; r.off += Ix(k.len+1)
     of rkLenPfx:  # convert length to output type, write, then write key
       i = r.off; r.tab[k] = i
       r.off += Ix(k.len + ioSize[r.lenK])
@@ -680,6 +679,7 @@ proc index*(r: var Repo, ixOut: pointer, k: string, lno: int) =
       convert r.lenK, lIk, nbuf[0].addr, n.addr
       r.f.nurite r.lenK, nbuf[0].addr
       r.f.urite k
+    of rkTerm  : i = r.off; r.tab[k]=i; r.f.urite k, r.dlm; r.off += Ix(k.len+1)
     if r.off < i: erru &"pointer overflow for repo {r.path}\n"
   convert r.kout, IxIk, ixOut, i.addr   # convert pointer type
 
@@ -1264,9 +1264,9 @@ proc fromSV*(schema="", nameSep="", dir="", reps="", onlyOut=false,
   ##   _     ignore                 # ignore an input column
   ##   Id    8C c                   # embedded char arrays pad-clipped but can
   ##   Date  s  x  @dates.N9c       #..be transformed via intern into *fixed*
-  ##   City  s  x  @cities.Dn       #..or *variable width* repositories,
+  ##   City  s  x  @cities.Tn       #..or *variable width* repositories,
   ##   Note  i  x  @@               #..with maybe a shared common string repo.
-  ## create/appends *qtyPxIdDateCityNote.Nif8C2si*, *dates.N9c*, *cities.Dn*
+  ## create/appends *qtyPxIdDateCityNote.Nif8C2si*, *dates.N9c*, *cities.Tn*
   ## and length-prefixed *strings.LS*.  $REPS or ${REPS} is interpolated into
   ## both the argument of --shared and post `x` schema columns. Since this makes
   ## & CHDIRs into `dir` if non-empty, library callers may want save & restore.
@@ -1299,7 +1299,7 @@ proc fromSV*(schema="", nameSep="", dir="", reps="", onlyOut=false,
   if ss.xfm0 != nil: ss.xfm0 nil, "", 0 # close common `Transform`
 
 proc inferT*(ext=".sc", pre="", delim="\x00", nHdr=1, timeFmts: Strings = @[],
-         iType='i', fType='f', sType="i.Dn", guess="f\tf", SVs: Strings): int =
+         iType='i', fType='f', sType="i.Tn", guess="f\tf", SVs: Strings): int =
   ## infer (approximate 4-type) schemas from strict TSV (e.g. from c2tsv)
   ##
   ## Types are assigned in (depending on consistent parsability as such) the
@@ -1950,7 +1950,7 @@ when isMainModule:
                    "oCode" : "Usual [**cCsSiIlLfdg**] NIO storage code",
                    "slice" : "py-like slice within source column to use",
                    "delim" : "alternate delimiter/terminator like '\\\\0'",
-                   "xform" : "TransformParams; Eg. @file.[NDL].. {NOUP}",
+                   "xform" : "TransformParams; Eg. @file.[NLT].. {NOUP}",
                    "count" : "Output size; Only works for 'c'"}],
     [defType,help={"paths" : "[paths: 1|more paths to NIO files]",
                    "names" : "names for each column",

@@ -10,13 +10,13 @@ nio l -ix -oi < strings -x@strs > strs.Ni
 nio l -ix -oi < strings -x@strs >> strs.Ni
 nio p strs.Ni@strs%s
 
-nio l -ix -oi < strings -x@strs.Dn > strsDn.Ni
-nio l -ix -oi < strings -x@strs.Dn >> strsDn.Ni
-nio p strsDn.Ni@strs.Dn%s
+nio l -ix -oi < strings -x@strs.Tn > strsTn.Ni
+nio l -ix -oi < strings -x@strs.Tn >> strsTn.Ni
+nio p strsTn.Ni@strs.Tn%s
 
-nio l -ix -oi < strings -x@strs.D0 > strsD0.Ni
-nio l -ix -oi < strings -x@strs.D0 >> strsD0.Ni
-nio p strsD0.Ni@strs.D0%s
+nio l -ix -oi < strings -x@strs.T0 > strsT0.Ni
+nio l -ix -oi < strings -x@strs.T0 >> strsT0.Ni
+nio p strsT0.Ni@strs.T0%s
 
 nio l -ix -oi < strings -x@strs.LC > strsLC.Ni
 nio l -ix -oi < strings -x@strs.LC >> strsLC.Ni

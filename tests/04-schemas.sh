@@ -16,7 +16,7 @@ Px	f	f            # parse as float32; emit float32
 _	ignore               # ignore an input column
 Id	8C	c            # embedded char arrays pad-clipped but can
 Date	i	x @datez.N9c #..be transformed via intern into *fixed*
-City	i	x @citiez.Dn #..or *variable width* repositories,
+City	i	x @citiez.Tn #..or *variable width* repositories,
 Note	i	x @notez.LS  #..with maybe a shared common string repo.
 EOF
 out=$(nio f -oszip.sc)
@@ -35,7 +35,7 @@ Px     f    f            # parse as float32; emit float32
 Ign    i    x @@         # ignore an input column
 Id    8C    c            # embedded char arrays pad-clipped but can
 Date   i    x @dates.N9c #..be transformed via intern into *fixed*
-City   i    x @cities.Dn #..or *variable width* repositories,
+City   i    x @cities.Tn #..or *variable width* repositories,
 Note   i    x @@         #..with maybe a shared common string repo.
 EOF
 
