@@ -1,12 +1,12 @@
 # Package
-version     = "0.7.12"
+version     = "0.8.0"
 author      = "Charles Blake"
 description = "Low Overhead Numerical/Native IO library & tools"
 license     = "MIT/ISC"
 
 # Deps
 requires    "nim >= 1.6.12"
-requires    "cligen >= 1.11.0"
+requires    "cligen >= 1.13.1"
 
 bin         = @[
   "nio",              # A big binary file manipulating multi-command
